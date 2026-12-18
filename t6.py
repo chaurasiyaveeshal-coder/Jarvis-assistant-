@@ -1,0 +1,50 @@
+from lib import *
+import mock_ai
+G = lambda js: p.evaluate("async()=>{const C=await import('/core.js');"+js+"}")
+def save(): p.click('form .btn.pri'); p.wait_for_timeout(450)
+print('Phase 6: AI assistant (client + mock server)')
+G("""const t=C.today();
+await C.save('tasks',{id:'a1',title:'Solve rotational motion set',priority:'High',category:'Education',due:t,repeat:'none',done:{},created:t});
+await C.save('tasks',{id:'a2',title:'Overdue chemistry notes',priority:'Medium',category:'Education',due:C.add(t,-3),repeat:'none',done:{},created:t});
+await C.save('goals',{id:'g1',title:'Score 95 percentile',category:'Education',horizon:'Long-term',progress:35,milestones:[{id:'m',title:'Finish syllabus',done:false,date:''}],history:[],created:t});
+await C.save('habits',{id:'h1',name:'Morning revision',category:'Education',kind:'daily',start:C.add(t,-4),done:{},target:3,days:[]});
+await C.save('events',{id:'e1',title:'Mock exam',date:C.add(t,12),type:'Exam',pin:true});
+await C.save('notes',{id:'n1',type:'Journal',date:t,title:'Private',body:'SECRETDIARYTEXT feeling low',mood:'2',tags:[],updated:1});""")
+go('ai'); p.wait_for_timeout(300)
+ok('SETUP NEEDED' in p.inner_text('#view').upper(),'shows setup card before connection')
+p.click('[data-chip="0"]'); p.wait_for_timeout(300); ok(p.locator('form').count()==1,'sending without a connection opens the connection form')
+p.fill('input[name=url]','http://example.com/x'); p.fill('input[name=pass]','good'); save()
+ok('https' in p.inner_text('#form-err'),'plain http to a real host is refused')
+p.fill('input[name=url]','http://localhost:8124/chat'); p.fill('textarea[name=about]','Preparing for entrance exams'); save()
+ok('Setup needed' not in p.inner_text('#view'),'connection saved')
+p.click('[data-chip="0"]'); p.wait_for_timeout(1500)
+r=mock_ai.REQS[-1]; sysmsg=r['body']['system']
+ok('**plan**' not in p.inner_text('.msg >> nth=1') and 'plan' in p.inner_text('.msg >> nth=1'),'reply rendered with formatting')
+ok(r['pass']=='good','passcode header sent')
+ok('Solve rotational motion set' in sysmsg and 'Overdue chemistry notes' in sysmsg and 'Score 95 percentile' in sysmsg and 'Morning revision' in sysmsg and 'Mock exam' in sysmsg,'prompt contains the real missions, goal, habit and event')
+ok('SECRETDIARYTEXT' not in json.dumps(r) if (json:=__import__('json')) else 0,'journal text is never sent')
+ok(G("return C.today()") in sysmsg and 'Preparing for entrance exams' in sysmsg,'prompt has today\'s date and the user note')
+ok('"averageMoodLast7Days":2' in sysmsg,'only average mood is shared')
+ok(p.locator('[data-ok]').count()==3,'three proposals shown')
+n0=G("return C.S.tasks.length+C.S.goals.length"); p.wait_for_timeout(200)
+ok(n0==3 or n0==2,'nothing created before approval: '+str(n0))
+p.locator('[data-ok]').nth(0).click(); p.wait_for_timeout(700)
+ok(G("return C.S.tasks.some(t=>t.title==='Revise optics'&&t.priority==='High')"),'approve creates the task')
+ok(G("return C.totalXP()")==0,'approving a proposal gives no XP')
+p.locator('[data-no]').nth(0).click(); p.wait_for_timeout(300)
+ok(not G("return C.S.goals.some(t=>t.title==='Finish mock tests')"),'dismiss creates nothing')
+p.locator('[data-ok]').last.click(); p.wait_for_timeout(700)
+ok(G("return C.S.tasks.some(t=>t.title.startsWith('<img')&&t.priority==='Medium'&&t.due===C.today())"),'invalid priority/date are corrected')
+ok(p.evaluate('window.__xss')is None and p.locator('#view img').count()==0,'HTML in AI text is escaped, not run')
+ok(p.locator('[data-ok]').count()==0,'approved/dismissed cards cannot be approved again')
+ok(G("return C.S.tasks.filter(t=>t.title==='Revise optics').length")==1,'no duplicate from repeated approval')
+p.click('#a-conn'); p.fill('input[name=pass]','bad'); save(); p.click('[data-chip="2"]'); p.wait_for_timeout(1200)
+ok('Wrong passcode' in p.locator('.msg.err').last.inner_text(),'server error shown clearly')
+p.click('#a-conn'); p.fill('input[name=url]','http://localhost:8199/none'); save(); p.click('[data-chip="2"]'); p.wait_for_timeout(1500)
+ok('Could not reach' in p.locator('.msg.err').last.inner_text(),'unreachable server gives a friendly message')
+ctx.set_offline(True); p.click('[data-chip="2"]'); p.wait_for_timeout(500)
+ok('offline' in p.locator('.msg.err').last.inner_text(),'offline message'); ctx.set_offline(False)
+p.click('#a-clear'); ok(p.locator('.msg').count()==0,'conversation can be cleared')
+ok(p.evaluate('document.documentElement.scrollWidth')<=360,'AI screen fits 360px')
+b=G("return (await import('/settings.js')).backup()"); ok('url' not in json.dumps(b) and 'good' not in json.dumps(b),'AI connection settings are not in backups')
+done()

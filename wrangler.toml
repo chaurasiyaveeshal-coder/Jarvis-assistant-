@@ -1,0 +1,13 @@
+name = "jarvis-ai"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Any OpenAI-compatible provider works. Default: Google Gemini.
+AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+AI_MODEL = "gemini-3.8-flash"
+# Exact address of YOUR app, no trailing slash. Separate several with commas.
+ALLOWED_ORIGIN = "https://YOUR-APP.pages.dev"
+# Secrets (never put these in this file). Set them with:
+#   npx wrangler secret put AI_API_KEY
+#   npx wrangler secret put JARVIS_PASSCODE

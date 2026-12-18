@@ -1,0 +1,50 @@
+from lib import *
+import json, tempfile, os
+G = lambda js: p.evaluate("async()=>{const C=await import('/core.js');"+js+"}")
+def save(): p.click('form .btn.pri'); p.wait_for_timeout(450)
+print('Phase 5: persistence, backup, restore, offline')
+go('tasks'); p.click('#new-task'); p.fill('input[name=title]','Persistent mission'); save()
+G("await C.save('goals',{id:'g1',title:'Keep me',category:'Career',horizon:'Long-term',progress:40,milestones:[],history:[{d:C.today(),p:40}],created:C.today()})")
+p.reload(); p.wait_for_timeout(900); go('tasks'); ok('Persistent mission' in p.inner_text('#view'),'data survives a page refresh')
+p.wait_for_timeout(1500)
+ctx.set_offline(True); p.reload(); p.wait_for_timeout(1200); go('tasks')
+ok('Persistent mission' in p.inner_text('#view') and p.locator('#nav a').count()==5,'app opens fully offline with existing data')
+ctx.set_offline(False)
+go('settings'); p.wait_for_timeout(500)
+ok('never downloaded' in p.inner_text('#view'),'backup status warns when none exists')
+with p.expect_download() as d: p.click('#s-export')
+path=os.path.join(tempfile.mkdtemp(),'b.json'); d.value.save_as(path); b=json.load(open(path))
+ok(b['app']=='jarvis-life-os' and len(b['data']['tasks'])==1 and len(b['data']['goals'])==1,'export contains all data')
+ok('private' not in b['data'] and 'url' not in open(path).read(),'export excludes private AI settings')
+p.wait_for_timeout(500); ok('Last backup' in p.inner_text('#view'),'last-backup time recorded')
+# merge must never overwrite
+b['data']['goals'][0]['title']='CHANGED IN FILE'; b['data']['goals'].append({**b['data']['goals'][0],'id':'g2','title':'New from file'})
+json.dump(b,open(path,'w')); p.set_input_files('#imp-file',path); p.wait_for_timeout(400); p.click('[data-m=merge]'); p.wait_for_timeout(800)
+t=G("return C.S.goals.map(g=>g.title).sort().join('|')")
+ok(t=='Keep me|New from file','merge adds new records and never overwrites existing ones: '+t)
+ok(G("return (await (await import('/db.js')).all('private')).filter(x=>x.id.startsWith('restore-')).length")>=1,'restore point saved before import')
+# replace
+p.set_input_files('#imp-file',path); p.wait_for_timeout(400); p.click('[data-m=replace]'); p.wait_for_timeout(300)
+p.click('[data-r="0"]'); ok(G("return C.S.goals.length")==2,'cancelling the replace confirmation changes nothing')
+p.set_input_files('#imp-file',path); p.wait_for_timeout(400); p.click('[data-m=replace]'); p.wait_for_timeout(300); p.click('[data-r="1"]'); p.wait_for_timeout(800)
+ok(G("return C.S.goals.map(g=>g.title).sort().join('|')")=='CHANGED IN FILE|New from file','replace swaps in the file contents')
+# restore point brings back the pre-replace data
+go('settings'); p.wait_for_timeout(500); p.locator('[data-rp]').first.click(); p.click('[data-r="1"]'); p.wait_for_timeout(900)
+ok(G("return C.S.goals.map(g=>g.title).sort().join('|')")=='Keep me|New from file','restore point undoes the replace')
+# bad files
+for name,content,msg in [('junk.json','not json at all','not valid JSON'),('other.json','{"hello":1}','not a JARVIS backup'),('bad.json',json.dumps({'app':'jarvis-life-os','version':1,'data':{'tasks':[{'no':'id'}]}}),'damaged'),('new.json',json.dumps({'app':'jarvis-life-os','version':99,'data':{}}),'newer version')]:
+    fp=os.path.join(os.path.dirname(path),name); open(fp,'w').write(content); go('settings'); p.wait_for_timeout(400)
+    n=G("return C.S.goals.length+C.S.tasks.length"); p.set_input_files('#imp-file',fp); p.wait_for_timeout(500)
+    ok(msg in p.locator('.toast').last.inner_text() and G("return C.S.goals.length+C.S.tasks.length")==n,f'rejects {name} without touching data')
+# erase
+go('settings'); p.wait_for_timeout(400); p.click('#s-wipe'); p.fill('input[name=c]','delete'); p.click('form .btn.pri'); p.wait_for_timeout(400)
+ok('exactly' in p.inner_text('#form-err') and G("return C.S.tasks.length")==1,'erase needs the exact word DELETE')
+p.fill('input[name=c]','DELETE'); save(); p.wait_for_timeout(500)
+ok(G("return C.S.tasks.length+C.S.goals.length")==0,'erase works after confirmation')
+p.locator('[data-rp]').first.click(); p.click('[data-r="1"]'); p.wait_for_timeout(900)
+ok(G("return C.S.tasks.length")==1,'erase can be undone from restore points')
+go('settings'); p.click('#s-theme'); p.wait_for_timeout(300); ok(p.evaluate("document.documentElement.dataset.theme")=='light','light theme')
+p.reload(); p.wait_for_timeout(900); ok(p.evaluate("document.documentElement.dataset.theme")=='light','theme survives restart')
+for r in ['home','stats','settings','calendar']:
+    go(r); ok(p.evaluate('document.documentElement.scrollWidth')<=360,f'light theme {r} fits 360px')
+done()
